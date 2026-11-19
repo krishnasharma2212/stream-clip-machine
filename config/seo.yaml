@@ -1,0 +1,30 @@
+# Channel + per-video SEO for the GTA 6 clips (RESEARCH.md "YouTube SEO" explains each choice).
+# `gta channel-setup` writes the channel part into YouTube Studio (background tab).
+youtube:
+  channel_id: UClLyCI1lexcAUq59pk6L0uA        # YOUR channel's ID (Studio > Settings > Channel > Advanced); or YOUTUBE_CHANNEL_ID in .env
+
+  # Settings > Channel > Basic info > Keywords (500 characters max). Weak signal on its own; it mainly tells
+  # YouTube what the channel is about when it has few videos.
+  channel_keywords: ["GTA 6", "GTA VI", "Grand Theft Auto 6", "Grand Theft Auto VI", "GTA 6 clips",
+                     "GTA 6 funny moments", "GTA 6 highlights", "GTA 6 gameplay", "GTA 6 streamers", "GTA 6 fails",
+                     "GTA 6 shorts", "Vice City", "Leonida", "Rockstar Games", "streamer clips", "funny gaming moments",
+                     "gaming shorts", "Kai Cenat GTA 6", "IShowSpeed GTA 6", "xQc GTA 6"]
+
+  # Customization > Profile > Description. The first ~150 characters show in search and on the channel card.
+  channel_description: |-
+    GTA 6's funniest, wildest and most unbelievable moments from the biggest streamers, clipped every day.
+    Kai Cenat, IShowSpeed, xQc and more taking on Vice City and Leonida: fails, chases, glitches and reactions.
+
+    New GTA 6 Shorts every day. Every clip credits and links the streamer it comes from: go watch them live.
+    Grand Theft Auto VI is a trademark of Rockstar Games / Take-Two. This channel isn't affiliated with them.
+
+  # Settings > Upload defaults (also used by manual uploads from Studio)
+  upload_defaults:
+    tags: ["gta 6", "gta vi", "grand theft auto 6", "gta 6 funny moments", "gta 6 clips", "gta 6 gameplay"]
+    category: Gaming
+    language: English
+
+  # Added to every video's own tags (Claude writes the specific ones first). Tags are a minor signal today;
+  # they mostly catch misspellings ("gta vi", "grand theft auto 6").
+  base_tags: ["gta 6", "gta vi", "grand theft auto 6", "grand theft auto vi", "gta 6 funny moments",
+              "gta 6 clips", "gta 6 gameplay", "gta 6 streamer", "vice city", "gta 6 shorts"]

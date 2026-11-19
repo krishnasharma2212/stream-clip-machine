@@ -1,0 +1,14 @@
+# Python 3.13. Installed by setup.ps1 into .venv. Versions = the ones this was tested with (2026-11-18).
+streamlink==8.6.3          # records Twitch / YouTube live into the rolling buffer
+yt-dlp                     # YouTube live discovery + live chat + view counts. NOT pinned: it must keep up with YouTube
+faster-whisper==1.2.1      # word-level captions + spoken-language check
+ctranslate2==4.9.0
+kokoro-onnx==0.6.1         # offline narrator voice (models/ downloaded by setup.ps1)
+onnxruntime==1.32.0
+soundfile==0.14.0
+numpy==2.5.5
+pyyaml==6.0.3
+requests==2.34.2
+mcp==2.3.0                 # client for the Playwright MCP server (extension mode)
+pillow==13.0.0             # contact sheets for Claude
+tzdata==2025.3              # time zones for the Claude usage-limit reset time

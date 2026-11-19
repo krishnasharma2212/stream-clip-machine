@@ -1,0 +1,9 @@
+{
+  "name": "gta6clips",
+  "private": true,
+  "type": "module",
+  "description": "Browser (Playwright MCP, extension mode) helpers for the GTA 6 clip pipeline; Instagram goes through the InstaAutoDM API on Cloudflare Workers",
+  "dependencies": {
+    "@playwright/mcp": "0.0.85"
+  }
+}

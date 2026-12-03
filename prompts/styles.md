@@ -15,3 +15,10 @@ The first frame must already be in motion: choose `in` accordingly.
 ## text
 No voice, no teaser: start right in the action (`cold_open`: null, `narration`: null). The hook_text carries
 the first 2-3 s alone, so make it the strongest question you can.
+
+## explainer
+v2, used when triage found a secret. The streamer's moment plays first (`cold_open` optional, like the streamer
+style), then the clip ANSWERS chat's question. `narration.hook`: ONE sentence, 6-10 words, that asks the question
+the clip answers ("He lost five stars in three seconds. Here's how."), spoken over the first ~3 s. `explain` is
+required: the card + `say` (the narrator reads the trick) right after the payoff. Optional `narration.outro`:
+<= 9 words ("Save this for when you play."). End on the payoff or the card, never trail off.

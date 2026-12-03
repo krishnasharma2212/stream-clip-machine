@@ -39,6 +39,12 @@ detector:
   # second watcher (audio): the streamer gets this much louder than their own normal (scream, laughing fit)...
   audio_jump_db: 12
   audio_min_z: 1.5             # ...while chat is at least this much busier than normal = a moment too
+  # v2 curiosity watcher: chat asks "how did he do that?" / "where is that?" / "kaise kiya?" / "kahan hai?"
+  ask_enabled: true
+  ask_min_chatters: 5          # this many different people asking how / where inside one window...
+  ask_min_share: 0.08          # ...and at least 8 % of chat...
+  ask_min_z: 0.8               # ...while chat is a bit busier than normal = a moment with a secret
+  ask_weight: 0.25             # score added per different asker (max 10): secrets beat noise in the hourly cap
 
 clip:
   pre_seconds: 20              # cut starts 20 s before the chat spike (your rule)
@@ -51,6 +57,7 @@ candidates:
   min_score: 1.0
   max_age_hours: 30            # a GTA 6 moment older than this is stale news: never posted
   max_per_streamer_day: 2      # variety: at most 2 posts of one streamer per day
+  secret_bonus: 1.5            # v2: triage found a secret (trick / place / mechanic): its score counts this much more
 
 cleanup:                       # pipeline.cleanup_disk(), every 5 min: moments are ~90 MB each (~2 GB/hour on launch day)
   media_after_min: 10          # dropped / failed / expired / rejected moments lose their video this long after the decision
@@ -81,7 +88,9 @@ claude:
 
 styles:
   # Every clip gets the next style in turn; `python -m gta report` compares views per style.
+  # v2: a clip whose triage found a secret always gets `explainer` (the narrator explains the trick); the rest rotate.
   rotation: [streamer, narrator, text]
+  secret_style: explainer
   ab_report_after_days: 4
 
 voice:                         # narrator style only

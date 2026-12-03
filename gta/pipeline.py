@@ -38,14 +38,15 @@ def new_moment(stream, m):
         db.set_status(weakest["id"], "dropped", "replaced by a stronger moment (hourly cap)")
     cid = time.strftime("%Y%m%d-%H%M%S", time.localtime(m["moment_ts"])) + "-" + stream["channel"].lower().replace(" ", "")[:20]
     stats = {k: m.get(k) for k in ("peak_z", "peak_rate", "base_rate", "peak_unique", "react", "kinds", "clips", "sample",
-                                   "duration", "audio_jump", "trigger")}
+                                   "duration", "audio_jump", "trigger", "askers", "asks")}
     db.x("""INSERT OR IGNORE INTO candidates(id, stream_key, platform, channel, display, viewers, onset_ts, peak_ts, end_ts,
             score, stats, status, created, updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
          cid, stream["key"], stream["platform"], stream["channel"], stream["display"], stream.get("viewers", 0),
          m["moment_ts"], m["peak_ts"], m["end_ts"], score, json.dumps(stats), "detected", _now(), _now())
     log("moment", f"{cid}: score {score:.2f} z {m['peak_z']:.1f} x{m['peak_rate'] / max(m['base_rate'], 0.05):.1f} "
                   f"{m['peak_unique']} chatters, {m['react']:.0%} reactions, audio +{m.get('audio_jump', 0)} dB [{m.get('trigger')}] | "
-                  f"{' / '.join(m['sample'][:4])}")
+                  f"{' / '.join(m['sample'][:4])}"
+                  + (f" | {m['askers']} asked how/where: {' / '.join(m['asks'][:3])}" if m.get("askers") else ""))
     return cid
 
 
@@ -114,7 +115,8 @@ def prepare_one():
 # ---------- 4. triage (Claude, batched) ----------
 TRIAGE_SCHEMA = {"type": "object", "properties": {"moments": {"type": "array", "items": {"type": "object", "properties": {
     "id": {"type": "string"}, "score": {"type": "integer", "minimum": 1, "maximum": 10}, "keep": {"type": "boolean"},
-    "what": {"type": "string"}}, "required": ["id", "score", "keep", "what"]}}}, "required": ["moments"]}
+    "what": {"type": "string"}, "secret": {"type": "string"}},
+    "required": ["id", "score", "keep", "what", "secret"]}}}, "required": ["moments"]}
 
 
 def _moment_text(c):
@@ -136,7 +138,8 @@ def _moment_text(c):
             f"chat: z {ch.get('peak_z', 0):.1f}, x{ch.get('peak_rate', 0) / max(ch.get('base_rate', 0.05), 0.05):.1f} normal speed, "
             f"{ch.get('peak_unique')} chatters, {ch.get('react', 0):.0%} reactions {ch.get('kinds')} | streamer louder by "
             f"{meta.get('loudness_jump_db')} dB\nframes: {Path(c['clip_dir']).resolve().relative_to(ROOT).as_posix()}/sheet.jpg "
-            f"(the spike's tile is marked red)\nchat typed: {' / '.join(ch.get('sample', [])[:10])}\ntranscript:\n" +
+            f"(the spike's tile is marked red)\nchat typed: {' / '.join(ch.get('sample', [])[:10])}\n"
+            f"chat asked how / where ({ch.get('askers') or 0} people): {' / '.join(ch.get('asks') or []) or '-'}\ntranscript:\n" +
             "\n".join(lines[:40]))
 
 
@@ -169,8 +172,9 @@ def triage_due():
         if not c:
             continue
         keep = v["keep"] and v["score"] >= 6
+        v["secret"] = (v.get("secret") or "").strip()
         db.set_status(c["id"], "keep" if keep else "rejected", v["what"][:300], triage_score=v["score"], triage=v)
-    log("triage", ", ".join(f"{v['id'][-18:]}={v['score']}" for v in data["moments"]))
+    log("triage", ", ".join(f"{v['id'][-18:]}={v['score']}{' (secret)' if v.get('secret') else ''}" for v in data["moments"]))
     return True
 
 
@@ -194,6 +198,23 @@ def waiting_posts():
                 prim)
 
 
+def _secret(c):
+    """v2: what the triage said viewers can learn from this moment ('' = nothing)."""
+    t = c.get("triage")
+    if isinstance(t, str):
+        try:
+            t = json.loads(t)
+        except ValueError:
+            t = {}
+    return ((t or {}).get("secret") or "").strip()
+
+
+def _value(c):
+    """Edit/post order: triage score, + secret_bonus when there's a secret to explain, fresher wins ties."""
+    return ((c["triage_score"] or 0) + (CAND.get("secret_bonus", 1.5) if _secret(c) else 0)
+            - 0.12 * (_now() - c["onset_ts"]) / 3600)
+
+
 def pick_for_edit():
     cutoff = _now() - CAND["max_age_hours"] * 3600
     day = time.time() - 86400
@@ -212,7 +233,7 @@ def pick_for_edit():
     for c in cands:
         if per_streamer.get((c["channel"] or "").lower(), 0) >= CAND["max_per_streamer_day"]:
             continue
-        val = (c["triage_score"] or 0) - 0.12 * (_now() - c["onset_ts"]) / 3600   # fresher wins ties
+        val = _value(c)
         if best is None or val > best[0]:
             best = (val, c)
     return best[1] if best else None
@@ -223,6 +244,9 @@ def edit_one(force_id=None, style=None):
     if not c:
         return False
     d = Path(c["clip_dir"])
+    secret = _secret(c)
+    if not style and not c.get("style") and secret and S["styles"].get("secret_style", "explainer"):
+        style = S["styles"].get("secret_style", "explainer")   # v2: a clip with a secret is always explained
     style = style or c.get("style") or next_style()
     db.set_status(c["id"], "editing", style=style)
     rules = (PROMPTS / "styles.md").read_text(encoding="utf-8").split("## ")
@@ -230,8 +254,11 @@ def edit_one(force_id=None, style=None):
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
     rel = d.relative_to(ROOT).as_posix()
     render_cmd = f"./gta.cmd render {c['id']}"
+    asks = (meta.get("chat") or {}).get("asks") or []
     prompt = (PROMPTS / "edit.md").read_text(encoding="utf-8").format(
         clip_dir=rel, clip_id=c["id"], style=style, style_rules=style_rules, render_cmd=render_cmd,
+        secret=secret or "none found by triage (look for one yourself)",
+        asks=" / ".join(asks) or "none",
         streamer=meta["streamer"], platform=meta["platform"].title(), url=meta["url"],
         streamer_tag="".join(ch for ch in meta["streamer"].title() if ch.isalnum()))
     allowed = ["Read", f"Write({rel}/edit.json)", f"Edit({rel}/edit.json)",
@@ -305,12 +332,12 @@ def post_due(only=None):
         if _now() - last < S["publish"]["min_gap_minutes"] * 60:
             continue
         cutoff = _now() - CAND["max_age_hours"] * 3600
-        rows = db.q("""SELECT p.*, c.triage_score, c.onset_ts, c.clip_dir FROM posts p JOIN candidates c ON c.id=p.cand_id
+        rows = db.q("""SELECT p.*, c.triage_score, c.triage, c.onset_ts, c.clip_dir FROM posts p JOIN candidates c ON c.id=p.cand_id
                        WHERE p.platform=? AND p.status IN ('queued','retry') AND (p.next_try IS NULL OR p.next_try<=?)
                        AND c.onset_ts>?""", p, _now(), cutoff)
         if not rows:
             continue
-        row = max(rows, key=lambda r: (r["triage_score"] or 0) - 0.12 * (_now() - r["onset_ts"]) / 3600)
+        row = max(rows, key=_value)
         done.append(post_one(row, slot))
     return done
 

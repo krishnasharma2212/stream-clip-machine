@@ -5,8 +5,13 @@ Per stream, every second, over the last `window_seconds` of chat:
   unique    different chatters (one spammer can't trigger; copy-paste waves from many people do count)
   reaction  share of messages that are reactions: laugh (KEKW, LMAO, 💀...), hype (W, Pog...), shock (WTF, NO WAY,
             ????), or "clip it" requests
+  ask       (v2) "how did he do that?", "where is that?", "kaise kiya?", "kahan hai?": viewers who want to LEARN
 A spike = z >= z_threshold AND rate >= ratio_threshold x baseline AND unique >= min AND reaction share >= min
-(or 2+ "clip" requests). It runs until the rate falls back; spikes within merge_seconds are one moment.
+(or 2+ "clip" requests), OR the audio watcher (see tick), OR the v2 curiosity watcher: ask_min_chatters+ different
+people ask how / where in the same window (and at least ask_min_share of chat) while chat is a bit busier than
+normal. Loud moments get clicks; moments with a secret (a trick, a hidden place, a mechanic) get watched to the end,
+saved and shared, so each asker adds ask_weight to the score.
+A spike runs until the rate falls back; spikes within merge_seconds are one moment.
 Chat reacts ~reaction_delay after viewers saw it; the recording has about the viewers' latency, so
 moment time ~= spike onset - reaction_delay, and the clip starts pre_seconds before that.
 """
@@ -27,13 +32,22 @@ HYPE = {"pog", "pogchamp", "poggers", "pogu", "poggies", "letsgo", "w", "ww", "w
 SHOCK = {"wtf", "nah", "nahh", "nahhh", "bro", "monkas", "monkaw", "d:", "omg", "what", "huh", "😱", "😳", "aware",
          "noway", "l", "ll", "lll", "ratio", "yikes", "bruh", "💀"}
 CLIP = re.compile(r"\bclip(ped|it| it| that| this)?\b", re.I)
+# v2: questions that mean "I want to know how / where" (English + Hindi/Hinglish). Plain "?" doesn't count.
+ASK = re.compile(
+    r"\bhow\s+(did|do|does|to|tf|can|come|is that|was that|is this|did he|did she|u|you)\b|\bwait,? how\b|^\s*how\s*[?!]*\s*$"
+    r"|\bhow\s*\?|\bwhere\s+(is|are|was|do|did|can|tf|that|this|to)\b|\bwhere'?s\b|^\s*where\s*[?!]*\s*$"
+    r"|\bwhat\s+(car|gun|mod|button|key|setting|place|location|mission|glitch|trick|cheat|code)\b"
+    r"|\b(tutorial|location|coords|cheat code|which button)\b"
+    r"|\b(kaise|kese|kaisey|kaha+n?|kidhar|kidar|kaunsa|konsa|kaun sa)\b", re.I)
 PATTERNS = [re.compile(p, re.I) for p in (r"^(ha){2,}h?$", r"^l(ma)+o+$", r"^w{2,}$", r"^\?{3,}$", r"^!{3,}$", r"^no+ ?way+$")]
 
 
 def reaction_kind(text):
-    """'laugh' | 'hype' | 'shock' | 'clip' | None for one chat message."""
+    """'laugh' | 'hype' | 'shock' | 'clip' | 'ask' | None for one chat message."""
     if CLIP.search(text):
         return "clip"
+    if ASK.search(text):
+        return "ask"
     toks = re.findall(r"[^\s]+", text.lower())[:12]
     for t in toks:
         t2 = t.strip(".,!?:;\"'()") or t
@@ -102,6 +116,8 @@ class StreamDetector:
         kinds = collections.Counter(m[2] for m in win if m[2])
         react = sum(kinds.values()) / n if n else 0.0
         clips = kinds.get("clip", 0)
+        askers = {m[1] for m in win if m[2] == "ask"}
+        ask_share = kinds.get("ask", 0) / n if n else 0.0
 
         warm = now - self.started >= C["warmup_minutes"] * 60
         if not warm:
@@ -122,7 +138,10 @@ class StreamDetector:
         # Catches streams whose chat we only see filtered (YouTube "Top chat") or that are in slow mode.
         aj = self.audio_jump(end - W - 6, end)       # audio arrives a segment later than chat: wider window
         loud_hot = aj >= C.get("audio_jump_db", 12) and z >= C.get("audio_min_z", 1.5) and len(authors) >= 5
-        hot = chat_hot or loud_hot
+        # v2 curiosity watcher: a wave of different people asking how / where (questions are slower than LOL floods)
+        ask_hot = (C.get("ask_enabled", True) and len(askers) >= C.get("ask_min_chatters", 5)
+                   and ask_share >= C.get("ask_min_share", 0.08) and z >= C.get("ask_min_z", 0.8))
+        hot = chat_hot or loud_hot or ask_hot
 
         if not hot or not warm:        # baseline learns only from normal chat
             a = 1.0 / (C["baseline_minutes"] * 60)
@@ -133,19 +152,22 @@ class StreamDetector:
 
         out = None
         if hot and warm:
-            score = self._score(z, react, len(authors), clips) + 0.1 * max(0.0, aj - 6)
-            trig = "both" if chat_hot and loud_hot else ("chat" if chat_hot else "audio")
+            score = (self._score(z, react, len(authors), clips) + 0.1 * max(0.0, aj - 6)
+                     + C.get("ask_weight", 0.25) * min(len(askers), 10))
+            trig = "+".join(k for k, on in (("chat", chat_hot), ("audio", loud_hot), ("ask", ask_hot)) if on)
             if self.spike is None:
                 self.spike = dict(onset_ts=end - W / 2, peak_ts=end - W / 2, end_ts=end, peak_score=score, peak_z=z,
                                   peak_rate=rate, base_rate=self.mean, peak_unique=len(authors), react=react,
                                   kinds=dict(kinds), clips=clips, sample=self._sample(win), audio_jump=round(aj, 1),
-                                  trigger=trig)
+                                  trigger=trig, askers=len(askers), asks=self._asks(win))
             else:
                 s = self.spike
                 s["end_ts"] = end
                 s["audio_jump"] = max(s.get("audio_jump", 0), round(aj, 1))
                 if trig != s.get("trigger"):
-                    s["trigger"] = "both"
+                    s["trigger"] = "+".join(sorted(set(s["trigger"].split("+")) | set(trig.split("+"))))
+                if len(askers) > s.get("askers", 0):
+                    s.update(askers=len(askers), asks=self._asks(win))
                 if score > s["peak_score"]:
                     s.update(peak_ts=end - W / 2, peak_score=score, peak_z=z, peak_rate=rate, peak_unique=len(authors),
                              react=react, kinds=dict(kinds), clips=max(s["clips"], clips), sample=self._sample(win))
@@ -158,6 +180,9 @@ class StreamDetector:
                     p.update({k: s[k] for k in ("peak_ts", "peak_score", "peak_z", "peak_rate", "peak_unique", "react",
                                                 "kinds", "sample")})
                 p["clips"] = max(p["clips"], s["clips"])
+                p["trigger"] = "+".join(sorted(set(p["trigger"].split("+")) | set(s["trigger"].split("+"))))
+                if s.get("askers", 0) > p.get("askers", 0):
+                    p.update(askers=s["askers"], asks=s["asks"])
             else:
                 out, self.pending = self.pending, s
         if self.pending and self.spike is None and end - self.pending["end_ts"] > C["merge_seconds"]:
@@ -179,6 +204,17 @@ class StreamDetector:
         cnt = collections.Counter(m[3].strip() for m in win)
         top = [f"{t} (x{c})" if c > 1 else t for t, c in cnt.most_common(15)]
         return top
+
+    @staticmethod
+    def _asks(win):
+        """Up to 10 different how / where questions chat asked (the editor answers them in the clip)."""
+        seen, out = set(), []
+        for m in win:
+            k = m[3].strip().lower()
+            if m[2] == "ask" and k not in seen:
+                seen.add(k)
+                out.append(m[3].strip())
+        return out[:10]
 
     def stats(self):
         return dict(mean=self.mean, var=self.var, msgs=len(self.msgs))

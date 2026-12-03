@@ -1,8 +1,37 @@
-# Stream Clip Machine (GTA 6)
+# Stream Clip Machine (GTA 6) · v2
 
-A laptop that runs 24/7: it watches the biggest live GTA 6 streams, notices the moment a streamer's chat explodes,
-cuts that moment, has **Claude** turn it into a vertical Short with a hook and captions, and posts up to 5 a day to
-YouTube Shorts and Instagram Reels (TikTok later).
+<p align="center"><b>🆕 v2 is out (3 Dec 2026): it doesn't chase the noise any more. It finds the <i>secret</i>.</b></p>
+
+> ### What's new in v2
+> **v1** clipped the moments chat got loudest (LOL, KEKW, W). I ran it for 13 days: **118 clips, 13,792 views.**
+> The lesson: the GTA 6 clips doing crores of views aren't streamers screaming. Each one shows a **secret** a viewer
+> can learn and use: a hidden place, a car with no tracker, a trick the cops fall for.
+>
+> **v2** watches for the moment chat starts asking **"how did he do that?"**, **"where is that?"**, **"kaise kiya?"**,
+> **"kahan hai?"**, cuts that moment, and the clip **explains the trick**: an on-screen card + a narrator voice.
+> People don't just laugh and scroll, they watch to the end, save and share. And because every clip now adds a real
+> explanation, it's your own work on top of the stream, not a plain repost (Instagram recommends original content
+> over reposts).
+>
+> **Hindi mein:** v1 shor dhoondhta tha. v2 sawaal dhoondhta hai: jab chat puche "ye kaise kiya?" ya "ye kahan hai?",
+> wahi clip kaatta hai, aur clip ke saath trick bhi samjhata hai.
+
+| | v1 | v2 |
+|---|---|---|
+| What makes a moment | chat gets loud (laughs, hype, shock) | **+ chat asks how / where** ("how did he...", "where is...", "kaise", "kahan"), even when chat isn't loud |
+| Which clips win | the loudest | **the ones with a secret** (triage names it, it gets edited and posted first) |
+| The edit | hook + captions | **+ "HOW HE DID IT" card and a narrator voice that explains the trick** (new `explainer` style) |
+| Title / caption | what happened | **leads with the secret** (e.g. "How he lost a 5-star wanted level in 3 seconds") |
+
+**Already running v1?** `git pull`, then restart (`.\gta.cmd task remove`, `.\gta.cmd task install`). Nothing to
+reinstall; if you edited `config/settings.yaml` and git asks, keep yours: v2 works with its defaults (the new knobs are
+`detector.ask_*`, `candidates.secret_bonus`, `styles.secret_style`). **New here?** Start at [Quick start](#quick-start).
+
+---
+
+A laptop that runs 24/7: it watches the biggest live GTA 6 streams, notices the moment a streamer's chat explodes
+(or starts asking how), cuts that moment, has **Claude** turn it into a vertical Short with a hook, captions and the
+trick explained, and posts up to 5 a day to YouTube Shorts and Instagram Reels (TikTok later).
 
 Windows · Python 3.13 · Node · ffmpeg · [Claude Code](https://claude.com/claude-code) · Playwright MCP
 
@@ -18,11 +47,14 @@ discover (5 min) -> top English GTA 6 streams on Twitch + YouTube Live (personal
 watch            -> each stream: rolling 8-min recording + live chat
 detect (1 s)     -> chat speed vs its own normal, many different chatters, mostly reactions = a moment
                     + audio watcher: the streamer 12 dB+ louder than their normal while chat is busy = a moment
+                    + v2 curiosity watcher: 5+ different people ask how / where / kaise / kahan = a moment
 cut              -> 35 s before .. 80 s after the spike, from the recording (+ how loud the streamer got)
 prepare          -> captions transcript (Whisper), English check, frame sheets
-triage  (Claude Sonnet, batches) -> would a stranger watch it to the end? 6/10+ kept
-edit    (Claude Opus, one clip)  -> 30-75 s cut, hook (streamer / narrator / text style, rotated), layout,
-                                    captions, title/description/tags; renders and checks the preview itself
+triage  (Claude Sonnet, batches) -> would a stranger watch it to the end? 6/10+ kept; v2: names the secret
+                                    (trick / place / mechanic) if there is one, and those go first
+edit    (Claude Opus, one clip)  -> 30-75 s cut, hook (streamer / narrator / text style, rotated; explainer
+                                    when there's a secret), layout, captions, "how he did it" card + voice,
+                                    title/description/tags; renders and checks the preview itself
 post             -> one per platform per slot: YouTube via your logged-in Chrome (background tab, scripted, then
                     Game title "Grand Theft Auto VI" on the edit page), Instagram via an InstaAutoDM server (optional)
 ```
@@ -68,6 +100,8 @@ final.mp4, cover.jpg, preview.jpg. Logs: `logs/gta.log`; every Claude session: `
 - `discovery.prefer` / `block`: streamers to favor / never clip (block anyone who files a claim).
 - `discovery.max_streams`: how many streams are recorded at once (4 = ~30 Mbps download).
 - `detector.*`: how big a chat spike must be. More moments: lower `z_threshold` (3.0) or `min_reaction_share`.
+  v2 `ask_*`: how many people must ask how / where (`ask_min_chatters`, 5); `ask_enabled: false` = v1 behaviour.
+- `candidates.secret_bonus`: how much a clip with a secret jumps the queue (1.5 points). `styles.secret_style`: its style.
 - `clip.final_seconds`: final length (30-75 s). `styles.rotation`: hook styles in the A/B test.
 - `claude.*`: which model does triage / edit / upload fixes.
 - `publish.youtube.visibility`: public / unlisted / private.

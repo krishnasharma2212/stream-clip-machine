@@ -1,7 +1,7 @@
 """edit.json (written by Claude) + raw.mp4 + transcript.json -> final.mp4 (1080x1920), cover.jpg, preview.jpg.
 
 edit.json keys (prompts/edit.md documents them for Claude):
-  style        streamer | narrator | text
+  style        streamer | narrator | text | explainer (v2: a moment with a secret)
   in, out      raw seconds kept;  cuts [[a,b]] removed inside (dead air)
   cold_open    [a,b] raw seconds played FIRST as a teaser (streamer style), or null
   layout       split (facecam on top, gameplay under) | fit (whole frame on a blurred fill) | crop (one 9:16 crop)
@@ -12,6 +12,8 @@ edit.json keys (prompts/edit.md documents them for Claude):
   caption_skip [[a,b]] raw seconds without captions (game dialogue that has the game's own subtitles, music)
   mute         [[a,b]] raw seconds bleeped (slurs, personal info)
   emphasis     words drawn in green;  end_text  question shown over the last 3 s;  cover_at  final seconds
+  explain      (v2) {"title", "steps": [1-3], "at": final s, "seconds", "say"}: a card that answers chat's
+               "how / where?", optionally read by the narrator voice (game sound ducked under it)
 """
 import json
 import os
@@ -97,16 +99,16 @@ def geometry(ed, sw, sh):
         cwid = min(gw, gh * OW / game_h)
         gx0 = min(max(gx + fx * gw - cwid / 2, gx), gx + gw - cwid)
         geo.update(cam=(nw, nh, x0, y0), cam_h=cam_h, game=(cwid, gh, gx0, gy), game_h=game_h,
-                   hook_y=cam_h + 250, cap_y=cam_h, credit=(30, cam_h + 72, 7))
+                   hook_y=cam_h + 250, cap_y=cam_h, credit=(30, cam_h + 72, 7), explain_y=cam_h + 380)
     elif lay == "crop":
         cwid = min(gw, gh * OW / OH)
         gx0 = min(max(gx + fx * gw - cwid / 2, gx), gx + gw - cwid)
-        geo.update(layout="crop", game=(cwid, gh, gx0, gy), hook_y=430, cap_y=1240, credit=(30, 250, 7))
+        geo.update(layout="crop", game=(cwid, gh, gx0, gy), hook_y=430, cap_y=1240, credit=(30, 250, 7), explain_y=640)
     else:
         fg_h = int(OW * gh / gw) // 2 * 2
         fg_y = int((OH - fg_h) / 2 - 80) // 2 * 2
         geo.update(layout="fit", game=(gw, gh, gx, gy), fg_h=fg_h, fg_y=fg_y, hook_y=fg_y - 200,
-                   cap_y=fg_y + fg_h + 150, credit=(30, fg_y - 12, 1))
+                   cap_y=fg_y + fg_h + 150, credit=(30, fg_y - 12, 1), explain_y=max(260, fg_y - 330))
     return geo
 
 
@@ -201,6 +203,18 @@ def build_ass(ed, tr, ps, offs, total, geo, credit, out):
         ev.append(("Hook", 0.0, min(hook_s, total), f"{{\\an5\\pos(540,{geo['hook_y']})\\fscx70\\fscy70"
                                                      f"\\t(0,120,\\fscx100\\fscy100)}}{_esc(hook.upper())}"))
     end_text = (ed.get("end_text") or "").strip()
+    ex = ed.get("explain") or {}
+    steps = [str(x).strip() for x in (ex.get("steps") or []) if str(x).strip()][:3]
+    if steps:
+        a = min(max(float(ex.get("at") or 0.0), 0.0), max(total - 2.0, 0.0))
+        b = min(total, a + max(3.0, float(ex.get("seconds") or 5.0)))
+        y0 = geo["explain_y"]
+        title = _esc((ex.get("title") or "HOW IT WORKS").strip().upper()[:28])
+        ev.append(("ExTitle", a, b, f"{{\\an5\\pos(540,{y0})\\fad(120,120)\\fscx80\\fscy80\\t(0,140,\\fscx100\\fscy100)}}{title}"))
+        for i, st in enumerate(steps):
+            t0 = a + 0.35 + 0.45 * i                      # steps land one after another
+            num = f"{i + 1}. " if len(steps) > 1 else ""
+            ev.append(("ExStep", t0, b, f"{{\\an5\\pos(540,{y0 + 118 + 96 * i})\\fad(120,120)}}{_esc(num + st.upper()[:40])}"))
     if end_text and total > 8:
         ev.append(("Hook", total - 3.0, total, f"{{\\an5\\pos(540,{geo['hook_y']})\\fad(150,0)}}{_esc(end_text.upper())}"))
     if credit:
@@ -217,12 +231,14 @@ ScaledBorderAndShadow: yes
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Cap,{FONT},80,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,3,5,60,60,0,1
 Style: Hook,{FONT},74,&H00111111,&H00FFFFFF,&H00FFFFFF,&H00000000,-1,0,0,0,100,100,0,0,3,16,0,5,90,90,0,1
+Style: ExTitle,{FONT},70,&H00111111,&H00FFFFFF,&H005EFF4D,&H00000000,-1,0,0,0,100,100,0,0,3,18,0,5,90,90,0,1
+Style: ExStep,{FONT},56,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,0,0,3,14,0,5,70,70,0,1
 Style: Credit,{FONT},34,&H00FFFFFF,&H00FFFFFF,&H00000000,&H78000000,-1,0,0,0,100,100,0,0,1,3,1,7,30,30,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    lines = [f"Dialogue: {2 if s == 'Hook' else 1},{_ts(a)},{_ts(b)},{s},,0,0,0,,{txt}" for s, a, b, txt in ev if b > a]
+    lines = [f"Dialogue: {2 if s in ('Hook', 'ExTitle', 'ExStep') else 1},{_ts(a)},{_ts(b)},{s},,0,0,0,,{txt}" for s, a, b, txt in ev if b > a]
     out.write_text(head + "\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -323,13 +339,21 @@ def render(clip_dir: Path):
     narr = []
     style = ed.get("style")
     n = ed.get("narration") or {}
-    if style == "narrator" and n.get("hook"):
+    voiced = style in ("narrator", "explainer")
+    if voiced and n.get("hook"):
         wav, d = tts.say(n["hook"])
         narr.append((0.15, (wav, d)))
         ed["hook_seconds"] = max(float(ed.get("hook_seconds") or 0), d + 0.4)
-    if style == "narrator" and n.get("outro"):
+    if voiced and n.get("outro"):
         wav, d = tts.say(n["outro"])
         narr.append((max(0.0, total - d - 0.35), (wav, d)))
+    ex = ed.get("explain") or {}
+    if (ex.get("say") or "").strip() and ex.get("steps"):   # v2: the narrator reads the trick over the card
+        wav, d = tts.say(ex["say"].strip())
+        at = min(max(float(ex.get("at") or 0.0) + 0.3, 0.0), max(total - d - 0.2, 0.0))
+        narr.append((at, (wav, d)))
+        if d + 0.6 > float(ex.get("seconds") or 5.0):
+            ex["seconds"] = d + 0.6                         # the card stays while the voice talks
 
     credit = meta.get("credit")
     build_ass(ed, tr, ps, offs, total, geo, credit, clip_dir / "captions.ass")

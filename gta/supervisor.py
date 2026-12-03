@@ -179,7 +179,9 @@ class Supervisor:
                                       for k, w in self.watchers.items()}
         self.state["pid"] = os.getpid()
         self.state["t"] = time.time()
-        BEAT.write_text(json.dumps(self.state, indent=1, default=str), encoding="utf-8")
+        tmp = BEAT.with_suffix(".tmp")       # atomic: `gta status` / watchdog never read a half-written file
+        tmp.write_text(json.dumps(self.state, indent=1, default=str), encoding="utf-8")
+        os.replace(tmp, BEAT)
 
     def run(self):
         if not single_instance():

@@ -76,6 +76,7 @@ claude:
   triage:   {model: sonnet, effort: medium, every_minutes: 40, min_batch: 3, max_batch: 12}
   edit:     {model: opus,   effort: high, fallback: sonnet}
   publish_fix: {model: sonnet, effort: medium}   # only when a scripted upload fails
+  watchdog: {model: sonnet, effort: low, cooldown_hours: 4, max_per_day: 3, timeout_minutes: 15, min_free_gb: 15}  # only when a health check fails twice
   timeout_minutes: 35
 
 styles:

@@ -1,5 +1,10 @@
 # Setting up the 24/7 laptop
 
+**From the transfer zip** (`GTA6Cllips-transfer.zip`): unzip anywhere (e.g. `C:\GTA6Cllips`). It already holds
+`.env`, the post history (`data/state.sqlite`) and the clips waiting to post; clip paths fix themselves for the
+new folder. Do steps 1, 2.2-2.4 (new Chrome profile = new extension token + profile dir in `.env`), then 4.
+Turn the old laptop off (`.\gta.cmd task remove` there) so the two never post the same slot.
+
 Clone the repo (or copy the folder: `node_modules`, `.venv`, `data`, `logs`, `models` can be left out, setup rebuilds
 them). `.env` holds the keys and is never committed: `setup.ps1` creates it from `.env.example`.
 
@@ -33,7 +38,7 @@ No server? Set `publish: instagram: {enabled: false}` in `config/settings.yaml`.
 ## 4. Check, then start
 ```powershell
 .\gta.cmd doctor          # every line must say OK
-.\gta.cmd task install    # Windows task: starts at logon, re-checks every 10 min, restarts on crash
+.\gta.cmd task install    # Windows tasks: keep `gta run` alive (logon + every 10 min) + watchdog (every 20 min)
 .\gta.cmd status          # a minute later: what it's watching
 ```
 First day: watch `.\gta.cmd status` a few times; the first clip needs ~10-20 min (warm-up, a real moment,

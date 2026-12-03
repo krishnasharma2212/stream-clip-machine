@@ -12,7 +12,8 @@
   post-now                 post the best waiting clip on every platform now (ignores the slot clock)
   channel-setup            write config/seo.yaml (keywords, defaults, description) into YouTube Studio
   report                   A/B: YouTube views per edit style
-  task install|remove      the Windows scheduled task that keeps `gta run` alive
+  watchdog                 health check (its own task runs it every 20 min); Claude only if a problem persists
+  task install|remove      the Windows scheduled tasks: keep `gta run` alive + the watchdog
 """
 import json
 import os
@@ -42,6 +43,13 @@ def _opt(args, name, default=None):
     return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else default
 
 
+def _beat():
+    try:
+        return json.loads((DATA / "heartbeat.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def c_run(args):
     if _flag(args, "--no-post"):
         os.environ["GTA_NO_POST"] = "1"
@@ -51,7 +59,7 @@ def c_run(args):
 
 def c_status(args):
     from . import db, pipeline
-    beat = json.loads((DATA / "heartbeat.json").read_text(encoding="utf-8")) if (DATA / "heartbeat.json").exists() else {}
+    beat = _beat()
     age = time.time() - beat.get("t", 0)
     print(f"supervisor: {'RUNNING' if age < 120 else 'NOT RUNNING'} (heartbeat {age:.0f} s ago, pid {beat.get('pid')})")
     for k, w in (beat.get("watching") or {}).items():
@@ -82,6 +90,8 @@ def c_status(args):
     errs = [l for l in lines if "ERROR" in l][-5:]
     if errs:
         print("last errors:\n  " + "\n  ".join(e[:200] for e in errs))
+    from . import watchdog
+    print(watchdog.summary())
 
 
 def c_doctor(args):
@@ -99,7 +109,7 @@ def c_doctor(args):
     for t in ("ffmpeg", "ffprobe", "streamlink", "yt-dlp", "node"):
         check(t, lambda t=t: subprocess.run([tool(t), "-version" if t.startswith("ff") else "--version"], capture_output=True,
                                             text=True, timeout=30).stdout.splitlines()[0][:60])
-    check("node_modules (@playwright/mcp, @vercel/blob)", lambda: all((ROOT / "node_modules" / p).exists() for p in ("@playwright/mcp", "@vercel/blob")) or (_ for _ in ()).throw(RuntimeError("run npm ci")))
+    check("node_modules (@playwright/mcp)", lambda: (ROOT / "node_modules" / "@playwright/mcp").exists() or (_ for _ in ()).throw(RuntimeError("run npm ci")))
     check("Kokoro voice model", lambda: (ROOT / "models" / "kokoro-v1.0.onnx").exists() or (_ for _ in ()).throw(RuntimeError("missing: setup.ps1 downloads it")))
     print("Claude Code")
     from . import claude
@@ -246,36 +256,50 @@ def c_report(args):
         print(f"  (nothing old enough yet: run again after {days} days of posting)")
 
 
-def c_task(args):
-    name = "GTA6 clip machine"
-    if args and args[0] == "remove":
-        subprocess.run(["schtasks", "/Delete", "/TN", name, "/F"])
-        return
-    ps = ROOT / "run.ps1"
-    xml = f"""<?xml version="1.0" encoding="UTF-16"?>
+def _task_xml(desc, script, interval, logon, limit):
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Keeps the GTA 6 clip machine (gta run) alive</Description></RegistrationInfo>
+  <RegistrationInfo><Description>{desc}</Description></RegistrationInfo>
   <Triggers>
-    <LogonTrigger><Enabled>true</Enabled><Delay>PT1M</Delay></LogonTrigger>
-    <TimeTrigger><Repetition><Interval>PT10M</Interval></Repetition><StartBoundary>2026-01-01T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger>
+    {'<LogonTrigger><Enabled>true</Enabled><Delay>PT1M</Delay></LogonTrigger>' if logon else ''}
+    <TimeTrigger><Repetition><Interval>{interval}</Interval></Repetition><StartBoundary>2026-01-01T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger>
   </Triggers>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Hidden>true</Hidden>
+    <ExecutionTimeLimit>{limit}</ExecutionTimeLimit><Hidden>true</Hidden>
     <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
     <StartWhenAvailable>true</StartWhenAvailable><WakeToRun>false</WakeToRun>
   </Settings>
   <Actions><Exec><Command>powershell.exe</Command>
-    <Arguments>-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{ps}"</Arguments>
+    <Arguments>-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{ROOT / script}"</Arguments>
     <WorkingDirectory>{ROOT}</WorkingDirectory></Exec></Actions>
 </Task>"""
-    f = DATA / "task.xml"
-    f.write_text(xml, encoding="utf-16")
-    r = subprocess.run(["schtasks", "/Create", "/TN", name, "/XML", str(f), "/F"], capture_output=True, text=True)
-    print(r.stdout or r.stderr)
+
+
+def c_task(args):
+    from .watchdog import TASK
+    tasks = {TASK: _task_xml("Keeps the GTA 6 clip machine (gta run) alive", "run.ps1", "PT10M", True, "PT0S"),
+             TASK + " watchdog": _task_xml("GTA 6 clip machine health check (Claude only when something stays broken)",
+                                           "watchdog.ps1", "PT20M", False, "PT30M")}
+    for name, xml in tasks.items():
+        if args and args[0] == "remove":
+            subprocess.run(["schtasks", "/Delete", "/TN", name, "/F"])
+            continue
+        f = DATA / "task.xml"
+        f.write_text(xml, encoding="utf-16")
+        r = subprocess.run(["schtasks", "/Create", "/TN", name, "/XML", str(f), "/F"], capture_output=True, text=True)
+        print(name + ": " + (r.stdout or r.stderr).strip())
+
+
+def c_watchdog(args):
+    from . import watchdog
+    found = watchdog.check()
+    print(watchdog.summary())
+    return 1 if found else 0
 
 
 COMMANDS = {"run": c_run, "status": c_status, "doctor": c_doctor, "discover": c_discover, "list": c_list,
             "render": c_render, "transcribe": c_transcribe, "edit": c_edit, "publish": c_publish, "post-now": c_post_now,
-            "channel-setup": c_channel_setup, "report": c_report, "task": c_task}
+            "channel-setup": c_channel_setup, "report": c_report, "task": c_task,
+            "watchdog": c_watchdog}

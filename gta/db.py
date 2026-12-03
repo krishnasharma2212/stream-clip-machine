@@ -11,7 +11,7 @@ import sqlite3
 import threading
 import time
 
-from .config import DB_PATH
+from .config import DATA, DB_PATH
 
 _lock = threading.RLock()
 _conn = None
@@ -41,7 +41,17 @@ def conn():
             _conn.row_factory = sqlite3.Row
             _conn.execute("PRAGMA journal_mode=WAL")
             _conn.executescript(SCHEMA)
+            _rebase_clip_dirs(_conn)
         return _conn
+
+
+def _rebase_clip_dirs(c):
+    """The project folder moved (copied to another laptop / drive): point clip_dir at this copy's data/clips."""
+    here = str(DATA / "clips")
+    for r in c.execute("SELECT id, clip_dir FROM candidates WHERE clip_dir IS NOT NULL AND clip_dir NOT LIKE ?",
+                       (here + "%",)).fetchall():
+        name = r["clip_dir"].replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+        c.execute("UPDATE candidates SET clip_dir=? WHERE id=?", (str(DATA / "clips" / name), r["id"]))
 
 
 def q(sql, *args):

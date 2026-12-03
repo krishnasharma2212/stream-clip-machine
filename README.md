@@ -79,6 +79,11 @@ final.mp4, cover.jpg, preview.jpg. Logs: `logs/gta.log`; every Claude session: `
 Channel text, tags and description: `config/seo.yaml`, then `.\gta.cmd channel-setup`.
 
 ## When something breaks
+The watchdog task checks every 20 min (supervisor alive, threads moving, recorders up, a post at every slot,
+disk space). Healthy = no Claude call. If a problem is still there on the next check, one short Sonnet session
+(low effort; max 3 a day, the same problem at most every 4 h) fixes it or says what you must do. Its last result
+is the `watchdog:` line in `.\gta.cmd status`. Limits are in `claude.watchdog` in config/settings.yaml.
+
 | `status` / `doctor` says | Fix |
 |---|---|
 | supervisor NOT RUNNING | `.\gta.cmd task install` (or run `.\gta.cmd run` in a window to see the error) |
